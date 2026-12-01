@@ -63,6 +63,10 @@ function router(routes) {
     const u = String(url);
     calls.push({ url: u, init });
     if (u.includes("api.pushover.net")) return routes.pushover(init);
+    if (u.includes("api.resend.com")) {
+      if (typeof routes.resend !== "function") throw new Error(`unexpected resend fetch ${u}`);
+      return routes.resend(init);
+    }
     if (u.includes("/email/sending/send")) return routes.email(init);
     if (u.includes("paypal.com")) return routes.paypal(init);
     throw new Error(`unexpected fetch ${u}`);
@@ -483,6 +487,284 @@ test("a queued REST recipient counts as delivery", async () => {
   const body = await res.json();
   assert.equal(res.status, 200);
   assert.equal(body.channels.email, "sent");
+});
+
+function resendResponse(body, http = 200) {
+  return emailResponse(body, http);
+}
+
+test("Resend alone delivers the request with the submitted fields", async () => {
+  let payload;
+  let headers;
+  const env = { RESEND_API_KEY: "re_test_key" };
+  const { fetchImpl, calls } = router({
+    pushover: () => {
+      throw new Error("no pushover keys");
+    },
+    resend: (init) => {
+      headers = init.headers;
+      payload = JSON.parse(init.body);
+      return resendResponse({ id: "email_123" });
+    },
+    email: () => {
+      throw new Error("cloudflare email should not run");
+    },
+    paypal: () => {
+      throw new Error("no paypal");
+    },
+  });
+
+  const res = await submit(env, fetchImpl, {
+    ...valid,
+    company: "Acme Plant",
+    phone: "555-0100",
+    plcPlatform: "ControlLogix",
+    hmiType: "PanelView",
+    paymentPreference: "po-net30",
+  });
+  const body = await res.json();
+
+  assert.equal(res.status, 200);
+  assert.equal(body.delivered, true);
+  assert.equal(body.channels.email, "sent");
+  assert.equal(body.channels.pushover, "skipped");
+  assert.equal(body.channels.store, "skipped");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "https://api.resend.com/emails");
+  assert.equal(calls[0].init.method, "POST");
+  assert.equal(headers.authorization, "Bearer re_test_key");
+  assert.equal(payload.from, "onboarding@resend.dev");
+  assert.equal(payload.to, NOTIFY_EMAIL);
+  assert.equal(payload.reply_to, valid.email);
+  assert.equal(payload.subject, "New support request: PLC / HMI Troubleshooting from Ada Lovelace / Acme Plant");
+  assert.match(payload.text, /Name: Ada Lovelace/);
+  assert.match(payload.text, /Company: Acme Plant/);
+  assert.match(payload.text, /Phone: 555-0100/);
+  assert.match(payload.text, /Email: ada@plant\.example/);
+  assert.match(payload.text, /Support type: PLC \/ HMI Troubleshooting/);
+  assert.match(payload.text, /PLC platform: ControlLogix/);
+  assert.match(payload.text, /HMI type: PanelView/);
+  assert.match(payload.text, /PO \/ net-30: PO \/ net-30 quote requested/);
+  assert.match(payload.text, /Message: Line 2 stopped after a VFD fault\./);
+  assert.match(payload.text, /Submitted: \d{4}-\d{2}-\d{2}T/);
+  assert.match(payload.text, new RegExp(`Ticket: ${body.ticketId}`));
+  assert.match(payload.html, /Acme Plant/);
+  assert.equal(payload.html.includes(env.RESEND_API_KEY), false);
+  assert.equal(payload.text.includes(env.RESEND_API_KEY), false);
+});
+
+test("Resend from and to are configurable, and HTML is escaped", async () => {
+  let payload;
+  const env = {
+    RESEND_API_KEY: "re_test_key",
+    RESEND_FROM: "Future Automation LLC <support-intake@futureautomationllc.com>",
+    SUPPORT_EMAIL_TO: "contact@futureautomationllc.com",
+  };
+  const { fetchImpl } = router({
+    pushover: () => {
+      throw new Error("no pushover");
+    },
+    resend: (init) => {
+      payload = JSON.parse(init.body);
+      return resendResponse({ id: "email_456" });
+    },
+    email: () => {
+      throw new Error("no cloudflare email");
+    },
+    paypal: () => {
+      throw new Error("no paypal");
+    },
+  });
+
+  const res = await submit(env, fetchImpl, {
+    ...valid,
+    name: `Ada <script>alert(1)</script> & "O'Hare"`,
+    company: "",
+    phone: "",
+    issue: "Line\n<script>down</script>",
+  });
+  const body = await res.json();
+
+  assert.equal(res.status, 200);
+  assert.equal(body.channels.email, "sent");
+  assert.equal(payload.from, env.RESEND_FROM);
+  assert.equal(payload.to, "contact@futureautomationllc.com");
+  assert.equal(payload.reply_to, valid.email);
+  assert.equal(
+    payload.subject,
+    `New support request: PLC / HMI Troubleshooting from Ada <script>alert(1)</script> & "O'Hare"`
+  );
+  assert.match(payload.text, /Company: \(not provided\)/);
+  assert.match(payload.text, /Phone: \(not provided\)/);
+  assert.match(payload.text, /PO \/ net-30: PayPal prepay/);
+  assert.match(payload.html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.match(payload.html, /&amp;/);
+  assert.match(payload.html, /&quot;O&#39;Hare&quot;/);
+  assert.match(payload.html, /Line\n&lt;script&gt;down&lt;\/script&gt;/);
+  assert.equal(payload.html.includes("<script>"), false);
+  assert.equal(payload.html.includes("<b>"), false);
+});
+
+test("a Resend failure is logged and does not undo a stored request", async () => {
+  const kv = memoryKv();
+  const env = { RESEND_API_KEY: "re_test_key", SUPPORT_REQUESTS: kv };
+  const errors = [];
+  const original = console.error;
+  console.error = (...args) => {
+    errors.push(args.map((part) => String(part)).join(" "));
+  };
+  try {
+    const { fetchImpl } = router({
+      pushover: () => {
+        throw new Error("no pushover");
+      },
+      resend: () =>
+        resendResponse({ name: "validation_error", message: "The domain is not verified." }, 422),
+      email: () => {
+        throw new Error("no cloudflare email");
+      },
+      paypal: () => {
+        throw new Error("no paypal");
+      },
+    });
+
+    const res = await submit(env, fetchImpl);
+    const body = await res.json();
+    const logged = errors.join("\n");
+
+    assert.equal(res.status, 200);
+    assert.equal(body.delivered, true);
+    assert.equal(body.channels.email, "failed");
+    assert.equal(body.channels.store, "stored");
+    assert.match(logged, /support-intake resend/);
+    assert.match(logged, /http_422/);
+    assert.match(logged, /validation_error/);
+    assert.equal(logged.includes("re_test_key"), false);
+    assert.equal(kv.saved.size, 1);
+  } finally {
+    console.error = original;
+  }
+});
+
+test("a Resend network error is logged and is not success on its own", async () => {
+  const errors = [];
+  const original = console.error;
+  console.error = (...args) => {
+    errors.push(args.map((part) => String(part)).join(" "));
+  };
+  try {
+    const { fetchImpl } = router({
+      pushover: () => {
+        throw new Error("no pushover");
+      },
+      resend: () => {
+        throw new Error("socket hang up");
+      },
+      email: () => {
+        throw new Error("no cloudflare email");
+      },
+      paypal: () => {
+        throw new Error("no paypal");
+      },
+    });
+
+    const res = await submit({ RESEND_API_KEY: "re_test_key" }, fetchImpl);
+    const body = await res.json();
+
+    assert.equal(res.status, 503);
+    assert.equal(body.delivered, false);
+    assert.equal(body.channels.email, "failed");
+    assert.match(errors.join("\n"), /socket hang up/);
+  } finally {
+    console.error = original;
+  }
+});
+
+test("Resend success without an id is not delivery", async () => {
+  const { fetchImpl } = router({
+    pushover: () => {
+      throw new Error("no pushover");
+    },
+    resend: () => resendResponse({ ok: true }),
+    email: () => {
+      throw new Error("no cloudflare email");
+    },
+    paypal: () => {
+      throw new Error("no paypal");
+    },
+  });
+
+  const res = await submit({ RESEND_API_KEY: "re_test_key" }, fetchImpl);
+  const body = await res.json();
+  assert.equal(res.status, 503);
+  assert.equal(body.delivered, false);
+  assert.equal(body.channels.email, "failed");
+});
+
+test("Resend is skipped when another email path already can send and the key is absent", async () => {
+  let bindingCalls = 0;
+  const env = {
+    SUPPORT_EMAIL: {
+      async send() {
+        bindingCalls += 1;
+        return { messageId: "<bound@futureautomationllc.com>" };
+      },
+    },
+  };
+  const { fetchImpl, calls } = router({
+    pushover: () => {
+      throw new Error("no pushover");
+    },
+    resend: () => {
+      throw new Error("resend should not be called without a key");
+    },
+    email: () => {
+      throw new Error("rest should not run");
+    },
+    paypal: () => {
+      throw new Error("no paypal");
+    },
+  });
+
+  const res = await submit(env, fetchImpl);
+  const body = await res.json();
+  assert.equal(res.status, 200);
+  assert.equal(body.channels.email, "sent");
+  assert.equal(bindingCalls, 1);
+  assert.equal(calls.length, 0);
+});
+
+test("a failed Resend send still allows the email binding to deliver", async () => {
+  let bindingCalls = 0;
+  const env = {
+    RESEND_API_KEY: "re_test_key",
+    SUPPORT_EMAIL: {
+      async send(message) {
+        bindingCalls += 1;
+        assert.equal(message.replyTo, valid.email);
+        assert.equal(message.to, NOTIFY_EMAIL);
+        return { messageId: "<bound@futureautomationllc.com>" };
+      },
+    },
+  };
+  const { fetchImpl } = router({
+    pushover: () => {
+      throw new Error("no pushover");
+    },
+    resend: () => resendResponse({ message: "blocked" }, 403),
+    email: () => {
+      throw new Error("rest should not run");
+    },
+    paypal: () => {
+      throw new Error("no paypal");
+    },
+  });
+
+  const res = await submit(env, fetchImpl);
+  const body = await res.json();
+  assert.equal(res.status, 200);
+  assert.equal(body.channels.email, "sent");
+  assert.equal(bindingCalls, 1);
 });
 
 test("PayPal failure after a real delivery still reports the request as received", async () => {
