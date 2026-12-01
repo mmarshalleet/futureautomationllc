@@ -1,4 +1,9 @@
 import { CONFIG } from "./_config.js";
+import {
+  deliverRequest,
+  fallbackContact,
+  validateIntake,
+} from "./support-delivery.js";
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -6,8 +11,8 @@ function json(data, status = 200) {
     headers: {
       "content-type": "application/json; charset=utf-8",
       "cache-control": "no-store",
-      "access-control-allow-origin": "*"
-    }
+      "access-control-allow-origin": "*",
+    },
   });
 }
 
@@ -30,6 +35,27 @@ function makeTicketId() {
   return `FA-${y}${m}${day}-${hh}${mm}-${suf}`;
 }
 
+async function readBody(request) {
+  const ct = request.headers.get("content-type") || "";
+  if (ct.includes("application/json")) {
+    return await request.json().catch(() => ({}));
+  }
+  if (ct.includes("application/x-www-form-urlencoded") || ct.includes("multipart/form-data")) {
+    const fd = await request.formData();
+    return Object.fromEntries(fd.entries());
+  }
+  return {};
+}
+
+function wantsSkipPayment(body) {
+  return (
+    body.skipPayment === true ||
+    body.skipPayment === "true" ||
+    body.skipPayment === "1" ||
+    body.skipPayment === "on"
+  );
+}
+
 async function getAccessToken(env) {
   const secret = env.PAYPAL_CLIENT_SECRET || env.PAYPAL_SECRET;
   if (!env.PAYPAL_CLIENT_ID || !secret) {
@@ -41,9 +67,9 @@ async function getAccessToken(env) {
     method: "POST",
     headers: {
       Authorization: `Basic ${auth}`,
-      "Content-Type": "application/x-www-form-urlencoded"
+      "Content-Type": "application/x-www-form-urlencoded",
     },
-    body: "grant_type=client_credentials"
+    body: "grant_type=client_credentials",
   });
 
   const j = await r.json().catch(() => ({}));
@@ -54,22 +80,6 @@ async function getAccessToken(env) {
   return j.access_token;
 }
 
-async function sendPushover(env, { ticketId, subject, body, priority }) {
-  if (!env.PUSHOVER_APP_TOKEN || !env.PUSHOVER_USER_KEY) return;
-
-  const msg = `${subject}\n${body}\nTicket: ${ticketId}`;
-  await fetch("https://api.pushover.net/1/messages.json", {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
-      token: env.PUSHOVER_APP_TOKEN,
-      user: env.PUSHOVER_USER_KEY,
-      message: msg,
-      priority: String(priority ?? 0)
-    })
-  }).catch(() => {});
-}
-
 async function createOrder(env, { amount, itemName, ticketId, requestUrl }) {
   const token = await getAccessToken(env);
   const baseUrl = (env.SITE_URL || `${new URL(requestUrl).origin}`).replace(/\/$/, "");
@@ -78,7 +88,7 @@ async function createOrder(env, { amount, itemName, ticketId, requestUrl }) {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json"
+      "Content-Type": "application/json",
     },
     body: JSON.stringify({
       intent: "CAPTURE",
@@ -88,17 +98,17 @@ async function createOrder(env, { amount, itemName, ticketId, requestUrl }) {
           description: itemName,
           amount: {
             currency_code: CONFIG.currency,
-            value: String(amount)
-          }
-        }
+            value: String(amount),
+          },
+        },
       ],
       application_context: {
         brand_name: CONFIG.brandName,
         user_action: "PAY_NOW",
         return_url: `${baseUrl}${CONFIG.returnPath}?ticket=${encodeURIComponent(ticketId)}`,
-        cancel_url: `${baseUrl}${CONFIG.cancelPath}`
-      }
-    })
+        cancel_url: `${baseUrl}${CONFIG.cancelPath}`,
+      },
+    }),
   });
 
   const j = await r.json().catch(() => ({}));
@@ -115,91 +125,103 @@ async function createOrder(env, { amount, itemName, ticketId, requestUrl }) {
   return { paypalUrl: approve.href };
 }
 
+function channelSummary(channels) {
+  return {
+    pushover: channels.pushover.status,
+    store: channels.store.status,
+    email: channels.email.status,
+  };
+}
+
 export async function onRequestOptions() {
   return new Response(null, {
     status: 204,
     headers: {
       "access-control-allow-origin": "*",
       "access-control-allow-methods": "POST, OPTIONS",
-      "access-control-allow-headers": "content-type"
-    }
+      "access-control-allow-headers": "content-type",
+    },
   });
 }
 
 export async function onRequestPost({ request, env }) {
   try {
-    const ct = request.headers.get("content-type") || "";
-    let body = {};
-
-    if (ct.includes("application/json")) {
-      body = await request.json().catch(() => ({}));
-    } else if (ct.includes("application/x-www-form-urlencoded") || ct.includes("multipart/form-data")) {
-      const fd = await request.formData();
-      body = Object.fromEntries(fd.entries());
-    }
-
-    if (!body || !body.email || !body.name || !body.requestType || !body.issue) {
-      return json({ ok: false, error: "Missing required fields" }, 400);
-    }
-
-    const tier = String(body.pricingTier || "standard").toLowerCase();
-    const plantDown =
-      body.plantDown === true ||
-      body.plantDown === "true" ||
-      body.plantDown === "on" ||
-      tier === "emergency";
-
-    const isEmergency = tier === "emergency" || plantDown;
-
-    const skipPayment =
-      body.skipPayment === true ||
-      body.skipPayment === "true" ||
-      body.skipPayment === "1" ||
-      body.skipPayment === "on";
-
-    const amount = isEmergency ? CONFIG.emergencyFee : CONFIG.standardFee;
-    const itemName = isEmergency
-      ? "Emergency Plant-Down Support (Initial Incident)"
-      : "Remote Automation Support (Initial Incident)";
-
-    const ticketId = makeTicketId();
-
-    const subject = isEmergency ? "PLANT DOWN — Support Request" : "Support Request";
-    const msg = [
-      `Name: ${body.name}`,
-      body.company ? `Company: ${body.company}` : null,
-      `Email: ${body.email}`,
-      body.phone ? `Phone: ${body.phone}` : null,
-      `Type: ${body.requestType}`,
-      body.plcPlatform ? `PLC: ${body.plcPlatform}` : null,
-      body.hmiType ? `HMI: ${body.hmiType}` : null,
-      `Tier: ${isEmergency ? "PLANT_DOWN" : "STANDARD"}`,
-      "",
-      "Issue:",
-      String(body.issue || "").slice(0, 1200)
-    ].filter(Boolean).join("\n");
-
-    await sendPushover(env, {
-      ticketId,
-      subject,
-      body: msg,
-      priority: isEmergency ? 1 : 0
+    const body = await readBody(request);
+    const validated = validateIntake(body, {
+      standardFee: CONFIG.standardFee,
+      emergencyFee: CONFIG.emergencyFee,
     });
 
-    if (skipPayment) {
-      return json({ ok: true, ticketId, plantDown: isEmergency });
+    if (!validated.ok) {
+      return json(
+        { ok: false, delivered: false, error: "Missing required fields", fields: validated.fields },
+        400
+      );
     }
 
-    const { paypalUrl } = await createOrder(env, {
-      amount,
-      itemName,
-      ticketId,
-      requestUrl: request.url
-    });
+    const record = {
+      ...validated.record,
+      ticketId: makeTicketId(),
+      receivedAt: new Date().toISOString(),
+    };
 
-    return json({ ok: true, ticketId, paypalUrl });
+    const delivery = await deliverRequest(env, record);
+    if (!delivery.delivered) {
+      console.error(
+        "support-intake undelivered",
+        record.ticketId,
+        channelSummary(delivery.channels)
+      );
+      return json(
+        {
+          ok: false,
+          delivered: false,
+          error: "We could not deliver this request.",
+          channels: channelSummary(delivery.channels),
+          fallback: fallbackContact(),
+        },
+        503
+      );
+    }
 
+    const result = {
+      ok: true,
+      delivered: true,
+      ticketId: record.ticketId,
+      plantDown: record.plantDown,
+      paymentPreference: record.paymentPreference,
+      channels: channelSummary(delivery.channels),
+    };
+
+    if (!wantsSkipPayment(body)) {
+      try {
+        const itemName = record.plantDown
+          ? "Emergency Plant-Down Support (Initial Incident)"
+          : "Remote Automation Support (Initial Incident)";
+        const { paypalUrl } = await createOrder(env, {
+          amount: record.amount,
+          itemName,
+          ticketId: record.ticketId,
+          requestUrl: request.url,
+        });
+        result.paypalUrl = paypalUrl;
+      } catch (err) {
+        console.error("support-intake paypal", record.ticketId, err?.message || err);
+        result.paymentError = "PayPal checkout could not be started. The request was still received.";
+      }
+    }
+
+    return json(result);
   } catch (err) {
-    return json({ ok: false, error: err?.message || "Server error" }, 500);
+    console.error("support-intake", err?.message || err);
+    return json(
+      {
+        ok: false,
+        delivered: false,
+        error: "We could not deliver this request.",
+        fallback: fallbackContact(),
+      },
+      500
+    );
   }
 }

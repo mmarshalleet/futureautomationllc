@@ -151,13 +151,13 @@
 
         <div class="card">
           <h2>Pay with PayPal</h2>
-          <p class="small muted">Your card works too — PayPal just runs the checkout.</p>
+          <p class="small muted">Your card works too — PayPal just runs the checkout. $495 standard, $795 plant-down. Payment is required before support begins. Purchase orders / net-30 available for established businesses - request a quote on the support form. PayPal prepay stays available here.</p>
 
           <div id="status" class="small muted" role="status" aria-live="polite">Loading checkout…</div>
           <div id="paypal-buttons"></div>
 
           <div class="small muted" style="margin-top:10px;">
-            Having trouble? Go back and re-submit the request, or call/text the number you provided.
+            Having trouble? Call <a href="tel:+18708062555">(870) 806-2555</a> or email <a href="mailto:contact@futureautomationllc.com">contact@futureautomationllc.com</a>.
           </div>
         </div>
       </div>
@@ -248,7 +248,8 @@
         if (!ticketId) throw new Error("Missing ticket id");
 
         const cfg = await getConfig();
-        amountEl.textContent = `$${cfg.incidentFee}`;
+        const fee = plantDown ? (cfg.emergencyFee || "795.00") : (cfg.standardFee || cfg.incidentFee);
+        amountEl.textContent = `$${fee}`;
 
         await loadPayPalScript(cfg.clientId, cfg.env);
 
