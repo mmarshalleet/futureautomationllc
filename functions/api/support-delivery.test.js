@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { onRequestPost } from "./support-intake.js";
-import { NOTIFY_EMAIL } from "./support-delivery.js";
+import { NOTIFY_EMAIL, PUSHOVER_MESSAGE_LIMIT, splitPushoverMessages } from "./support-delivery.js";
 
 const valid = {
   name: "Ada Lovelace",
@@ -173,6 +173,110 @@ test("success only when Pushover actually accepts the message", async () => {
   assert.equal(sent.get("user"), "user-key");
   assert.match(sent.get("message"), /Line 2 stopped/);
   assert.match(sent.get("message"), new RegExp(body.ticketId));
+});
+
+test("a long issue is delivered in full when Pushover is the only channel", async () => {
+  const issue = `HEAD-${"alpha ".repeat(200)}TAIL-END-OF-ISSUE`;
+  assert.ok(issue.length > PUSHOVER_MESSAGE_LIMIT);
+  const env = { PUSHOVER_APP_TOKEN: "app-token", PUSHOVER_USER_KEY: "user-key" };
+  const messages = [];
+  const { fetchImpl } = router({
+    pushover: (init) => {
+      messages.push(new URLSearchParams(init.body).get("message"));
+      return pushoverResponse(1, 200);
+    },
+    email: () => {
+      throw new Error("no email");
+    },
+    paypal: () => {
+      throw new Error("no paypal");
+    },
+  });
+
+  const res = await submit(env, fetchImpl, { ...valid, issue });
+  const body = await res.json();
+  const restored = messages.map((part) => part.replace(/^\(\d+\/\d+\) /, "")).join("");
+
+  assert.equal(res.status, 200);
+  assert.equal(body.delivered, true);
+  assert.ok(messages.length > 1);
+  assert.ok(messages.every((part) => part.length <= PUSHOVER_MESSAGE_LIMIT));
+  assert.match(restored, /HEAD-/);
+  assert.match(restored, /TAIL-END-OF-ISSUE/);
+  assert.equal(splitPushoverMessages(issue).map((part) => part.replace(/^\(\d+\/\d+\) /, "")).join(""), issue);
+});
+
+test("a partial Pushover push is not success when the rest of the issue was not stored", async () => {
+  const issue = `START-${"detail ".repeat(300)}UNSENT-TAIL`;
+  assert.ok(issue.length > PUSHOVER_MESSAGE_LIMIT);
+  const env = { PUSHOVER_APP_TOKEN: "app", PUSHOVER_USER_KEY: "user" };
+  let calls = 0;
+  const { fetchImpl } = router({
+    pushover: () => {
+      calls += 1;
+      return calls === 1 ? pushoverResponse(1, 200) : pushoverResponse(0, 400);
+    },
+    email: () => {
+      throw new Error("no email");
+    },
+    paypal: () => {
+      throw new Error("no paypal");
+    },
+  });
+
+  const res = await submit(env, fetchImpl, { ...valid, issue });
+  const body = await res.json();
+
+  assert.ok(calls >= 2);
+  assert.equal(res.status, 503);
+  assert.equal(body.ok, false);
+  assert.equal(body.delivered, false);
+  assert.equal(body.ticketId, undefined);
+  assert.equal(body.channels.pushover, "failed");
+  assert.equal(body.fallback.phoneDisplay, "(870) 806-2555");
+});
+
+test("a stored copy keeps the full issue when a later Pushover part fails", async () => {
+  const issue = `START-${"detail ".repeat(300)}KEPT-TAIL`;
+  const kv = memoryKv();
+  const env = {
+    PUSHOVER_APP_TOKEN: "app",
+    PUSHOVER_USER_KEY: "user",
+    SUPPORT_REQUESTS: kv,
+  };
+  let calls = 0;
+  const { fetchImpl } = router({
+    pushover: () => {
+      calls += 1;
+      return calls === 1 ? pushoverResponse(1, 200) : pushoverResponse(0, 500);
+    },
+    email: () => {
+      throw new Error("no email");
+    },
+    paypal: () => {
+      throw new Error("no paypal");
+    },
+  });
+
+  const res = await submit(env, fetchImpl, { ...valid, issue });
+  const body = await res.json();
+  const stored = JSON.parse(kv.saved.get(`support-request:${body.ticketId}`));
+
+  assert.equal(res.status, 200);
+  assert.equal(body.delivered, true);
+  assert.equal(body.channels.pushover, "failed");
+  assert.equal(body.channels.store, "stored");
+  assert.equal(stored.issue, issue);
+});
+
+test("Pushover parts stay within the limit and round-trip the full text", () => {
+  for (const length of [1, 1024, 1025, 2048, 4096]) {
+    const message = "x".repeat(length);
+    const parts = splitPushoverMessages(message);
+    assert.ok(parts.every((part) => part.length <= PUSHOVER_MESSAGE_LIMIT));
+    const restored = parts.map((part) => part.replace(/^\(\d+\/\d+\) /, "")).join("");
+    assert.equal(restored, message);
+  }
 });
 
 test("KV store alone is a real delivery and keeps the request", async () => {

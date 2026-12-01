@@ -132,26 +132,57 @@ function channel(ok, status, detail) {
   return result;
 }
 
+export const PUSHOVER_MESSAGE_LIMIT = 1024;
+
+// Pushover accepts 1,024 characters per message. A short note is sent as-is.
+// A longer note is split so every character is delivered, and the channel
+// succeeds only after every part is accepted.
+export function splitPushoverMessages(message, limit = PUSHOVER_MESSAGE_LIMIT) {
+  if (message.length <= limit) return [message];
+
+  let count = 2;
+  let parts = [];
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const width = `(${count}/${count}) `.length;
+    const size = limit - width;
+    parts = [];
+    for (let i = 0; i < message.length; i += size) parts.push(message.slice(i, i + size));
+    if (parts.length === count) {
+      return parts.map((part, index) => `(${index + 1}/${count}) ${part}`);
+    }
+    count = parts.length;
+  }
+
+  return parts.map((part, index) => {
+    const prefix = `(${index + 1}/${parts.length}) `;
+    return prefix + part.slice(0, limit - prefix.length);
+  });
+}
+
 export async function sendPushover(env, { message, priority }, fetchImpl = fetch) {
   if (!env?.PUSHOVER_APP_TOKEN || !env?.PUSHOVER_USER_KEY) {
     return channel(false, "skipped", "missing_keys");
   }
 
-  const body = message.length > 1024 ? `${message.slice(0, 1020)}…` : message;
+  const parts = splitPushoverMessages(message);
   try {
-    const response = await fetchImpl("https://api.pushover.net/1/messages.json", {
-      method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        token: env.PUSHOVER_APP_TOKEN,
-        user: env.PUSHOVER_USER_KEY,
-        message: body,
-        priority: String(priority ?? 0),
-      }),
-    });
-    const json = await response.json().catch(() => ({}));
-    if (response.ok && json.status === 1) return channel(true, "sent");
-    return channel(false, "failed", `http_${response.status}`);
+    for (const body of parts) {
+      const response = await fetchImpl("https://api.pushover.net/1/messages.json", {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          token: env.PUSHOVER_APP_TOKEN,
+          user: env.PUSHOVER_USER_KEY,
+          message: body,
+          priority: String(priority ?? 0),
+        }),
+      });
+      const json = await response.json().catch(() => ({}));
+      if (!(response.ok && json.status === 1)) {
+        return channel(false, "failed", `http_${response.status}`);
+      }
+    }
+    return channel(true, "sent");
   } catch {
     return channel(false, "failed", "network");
   }
