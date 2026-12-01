@@ -9,11 +9,6 @@
 
   <link rel="stylesheet" href="style.css" />
 
-  <style>
-    .form-actions{ display:flex; gap:10px; flex-wrap:wrap; margin-top: 14px; }
-    .btn[aria-disabled="true"]{ opacity:.55; pointer-events:none; }
-    .helper{ margin-top: 10px; color: var(--muted2); font-size: 12px; }
-  </style>
 
   <link rel="canonical" href="https://futureautomationllc.com/request-support" />
   <meta name="robots" content="index, follow" />
@@ -142,27 +137,49 @@
     <p class="muted">
       Custom PLC logic and HMI recoveries — Studio 5000, RSLogix 500, CX-One, PanelView ME/SE, Pro-face, Linux. Cables on the truck.
     </p>
+    <p class="reply-time">We reply within 1 business day; plant-down calls same day.</p>
   </section>
 
   <section class="panel">
     <form class="support-form" id="supportForm" novalidate>
-      <input type="hidden" name="pricingTier" id="pricingTier" value="" />
+      <input type="hidden" name="pricingTier" id="pricingTier" value="standard" />
       <input type="hidden" name="plantDown" id="plantDown" value="false" />
+
+      <fieldset class="tier-select">
+        <legend>Support tier</legend>
+        <label class="tier-card" for="tier-emergency">
+          <div class="tier-header">
+            <input id="tier-emergency" type="radio" name="tier" value="emergency" />
+            <div class="tier-title">Plant-Down / Emergency Support</div>
+          </div>
+          <div class="tier-sub">Same-day response for a stopped plant. Prepaid $795.</div>
+        </label>
+
+        <label class="tier-card selected" for="tier-standard">
+          <div class="tier-header">
+            <input id="tier-standard" type="radio" name="tier" value="standard" checked />
+            <div class="tier-title">Standard Remote Support</div>
+          </div>
+          <div class="tier-sub">Scheduled troubleshooting, custom logic, and HMI recoveries. Prepaid $495.</div>
+        </label>
+      </fieldset>
 
       <div class="form-grid">
         <div class="field">
-          <label for="company">Company / Plant</label>
-          <input id="company" name="company" autocomplete="organization" required />
+          <label for="company">Company / Plant (optional)</label>
+          <input id="company" name="company" autocomplete="organization" />
         </div>
 
         <div class="field">
           <label for="name">Contact Name</label>
-          <input id="name" name="name" autocomplete="name" required />
+          <input id="name" name="name" autocomplete="name" required aria-describedby="name-error" />
+          <p class="field-error" id="name-error" hidden></p>
         </div>
 
         <div class="field">
           <label for="email">Email</label>
-          <input id="email" type="email" name="email" autocomplete="email" required />
+          <input id="email" type="email" name="email" autocomplete="email" required aria-describedby="email-error" />
+          <p class="field-error" id="email-error" hidden></p>
         </div>
 
         <div class="field">
@@ -172,7 +189,7 @@
 
         <div class="field full">
           <label for="requestType">Type of Support</label>
-          <select id="requestType" name="requestType" required>
+          <select id="requestType" name="requestType" required aria-describedby="requestType-error">
             <option value="">Select…</option>
             <option>Plant-Down / Emergency</option>
             <option>Custom PLC logic</option>
@@ -182,6 +199,7 @@
             <option>Commissioning / Startup</option>
             <option>General Controls Support</option>
           </select>
+          <p class="field-error" id="requestType-error" hidden></p>
         </div>
 
         <div class="field">
@@ -211,41 +229,41 @@
 
         <div class="field full">
           <label for="issue">Brief Description</label>
-          <textarea id="issue" name="issue" required placeholder="What’s down, CPU/HMI type, what changed, and what you already tried."></textarea>
+          <textarea id="issue" name="issue" required aria-describedby="issue-error" placeholder="What’s down, CPU/HMI type, what changed, and what you already tried."></textarea>
+          <p class="field-error" id="issue-error" hidden></p>
         </div>
       </div>
 
-      <div class="tier-select" aria-label="Select support tier">
-        <label class="tier-card" for="tier-emergency">
-          <div class="tier-header">
-            <input id="tier-emergency" type="radio" name="tier" value="emergency" />
-            <div class="tier-title">Plant-Down / Emergency Support</div>
-          </div>
-          <div class="tier-sub">Immediate response and escalation for critical downtime.</div>
+      <fieldset class="pay-select">
+        <legend>How you'll pay</legend>
+        <label class="pay-card">
+          <input type="radio" name="paymentPreference" value="paypal" checked />
+          <span>
+            <strong>Prepay with PayPal</strong>
+            <span class="pay-sub">$495 standard, $795 plant-down. Payment is required before support begins.</span>
+          </span>
         </label>
-
-        <label class="tier-card" for="tier-standard">
-          <div class="tier-header">
-            <input id="tier-standard" type="radio" name="tier" value="standard" />
-            <div class="tier-title">Standard Remote Support</div>
-          </div>
-          <div class="tier-sub">Scheduled troubleshooting, custom logic, and HMI recoveries.</div>
+        <label class="pay-card">
+          <input type="radio" name="paymentPreference" value="po-net30" />
+          <span>
+            <strong>Purchase orders / net-30 available for established businesses - request a quote</strong>
+          </span>
         </label>
-      </div>
+      </fieldset>
 
       <div class="form-actions">
-        <button id="submitBtn" class="btn primary" type="submit" disabled>
+        <button id="submitBtn" class="btn primary" type="submit">
           Submit Support Request
         </button>
 
         <a id="payBtn" class="btn" href="support-checkout.html" aria-disabled="true">
-          Emergency? Pay & Escalate
+          Pay with PayPal
         </a>
       </div>
 
-      <div class="helper">
-        Submit the request first. If this is truly Plant Down and you need priority response, use “Pay & Escalate” after you get your ticket.
-      </div>
+      <p class="helper">
+        Submit the request first. Prepaid PayPal is $495 standard or $795 plant-down, and payment is required before support begins. Purchase orders / net-30 available for established businesses - request a quote. PayPal stays available either way.
+      </p>
 
       <div id="status" class="status-line" role="status" aria-live="polite"></div>
     </form>
@@ -294,43 +312,112 @@
   const pricingTier = document.getElementById('pricingTier');
   const plantDown = document.getElementById('plantDown');
   const status = document.getElementById('status');
+  const requiredIds = ['name', 'email', 'requestType', 'issue'];
 
   function setSelected(tier){
     cards.forEach(c => c.classList.remove('selected'));
     const picked = cards.find(c => c.htmlFor === `tier-${tier}`);
     if (picked) picked.classList.add('selected');
-    pricingTier.value = tier;
-    plantDown.value = (tier === 'emergency') ? 'true' : 'false';
-    btn.disabled = false;
-    payBtn.setAttribute('aria-disabled', 'true');
-    status.textContent = '';
-    status.className = 'status-line';
+    pricingTier.value = tier || 'standard';
+    plantDown.value = (pricingTier.value === 'emergency') ? 'true' : 'false';
+  }
+
+  function clearFieldError(id){
+    const input = document.getElementById(id);
+    const err = document.getElementById(id + '-error');
+    if (!input || !err) return;
+    input.removeAttribute('aria-invalid');
+    err.hidden = true;
+    err.textContent = '';
+  }
+
+  function showFieldError(id, message){
+    const input = document.getElementById(id);
+    const err = document.getElementById(id + '-error');
+    if (!input || !err) return;
+    input.setAttribute('aria-invalid', 'true');
+    err.hidden = false;
+    err.textContent = message;
+  }
+
+  function fieldMessage(id){
+    const el = document.getElementById(id);
+    const value = (el.value || '').trim();
+    if (id === 'email') {
+      if (!value) return 'Email is required.';
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) return 'Enter a valid email.';
+      return '';
+    }
+    if (value) return '';
+    if (id === 'name') return 'Contact name is required.';
+    if (id === 'requestType') return 'Select a type of support.';
+    if (id === 'issue') return 'Describe the issue.';
+    return 'This field is required.';
+  }
+
+  function validateFields(){
+    let firstInvalid = null;
+    requiredIds.forEach((id) => {
+      const message = fieldMessage(id);
+      if (message) {
+        showFieldError(id, message);
+        if (!firstInvalid) firstInvalid = document.getElementById(id);
+      } else {
+        clearFieldError(id);
+      }
+    });
+    return firstInvalid;
+  }
+
+  function showFallback(){
+    status.className = 'status-line bad';
+    status.replaceChildren();
+    const p = document.createElement('p');
+    p.append('We could not deliver this request. Nothing was saved. Call ');
+    const tel = document.createElement('a');
+    tel.href = 'tel:+18708062555';
+    tel.textContent = '(870) 806-2555';
+    p.append(tel);
+    p.append(' or email ');
+    const mail = document.createElement('a');
+    mail.href = 'mailto:contact@futureautomationllc.com';
+    mail.textContent = 'contact@futureautomationllc.com';
+    p.append(mail);
+    p.append('.');
+    status.append(p);
+  }
+
+  function paymentChoice(){
+    const picked = form.querySelector('input[name="paymentPreference"]:checked');
+    return picked ? picked.value : 'paypal';
   }
 
   radios.forEach(r => {
     r.addEventListener('change', () => setSelected(r.value));
   });
+  setSelected((form.querySelector('input[name="tier"]:checked') || {}).value || 'standard');
+
+  requiredIds.forEach((id) => {
+    document.getElementById(id).addEventListener('input', () => clearFieldError(id));
+    document.getElementById(id).addEventListener('change', () => clearFieldError(id));
+  });
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const required = ['company','name','email','requestType','issue'];
-    const missing = required.filter(id => !document.getElementById(id).value.trim());
-
-    if (!pricingTier.value){
-      status.textContent = 'Select Plant-Down or Standard so I can prioritize correctly.';
-      status.className = 'status-line bad';
+    const firstInvalid = validateFields();
+    if (firstInvalid) {
+      firstInvalid.focus();
       return;
     }
 
-    if (missing.length){
-      status.textContent = 'Fill out the required fields above, then submit the request.';
-      status.className = 'status-line bad';
-      return;
-    }
+    if (!pricingTier.value) setSelected('standard');
 
     btn.disabled = true;
+    status.replaceChildren();
     status.textContent = 'Submitting request…';
     status.className = 'status-line';
+
+    const preference = paymentChoice();
 
     try {
       const payload = {
@@ -344,6 +431,7 @@
         issue: document.getElementById('issue').value.trim(),
         pricingTier: pricingTier.value,
         plantDown: plantDown.value,
+        paymentPreference: preference,
         skipPayment: true
       };
 
@@ -354,8 +442,18 @@
       });
 
       const j = await r.json().catch(() => ({}));
-      if (!r.ok || !j.ok || !j.ticketId) {
-        throw new Error(j.error || 'Could not submit request. Please try again.');
+      if (j.fields) {
+        Object.entries(j.fields).forEach(([id, message]) => showFieldError(id, message));
+        btn.disabled = false;
+        status.textContent = 'Fix the highlighted fields, then submit again.';
+        status.className = 'status-line bad';
+        return;
+      }
+
+      if (!r.ok || !j.ok || j.delivered !== true || !j.ticketId) {
+        showFallback();
+        btn.disabled = false;
+        return;
       }
 
       const isPD = (plantDown.value === 'true') || (j.plantDown === true);
@@ -364,11 +462,13 @@
       payBtn.href = checkoutUrl;
       payBtn.removeAttribute('aria-disabled');
 
-      status.textContent = `Request submitted. Ticket: ${j.ticketId}. You can pay now to start work, or wait for a reply.`;
+      const quote = preference === 'po-net30' || j.paymentPreference === 'po-net30';
+      status.textContent = quote
+        ? `Request submitted. Ticket: ${j.ticketId}. Purchase-order / net-30 quote requested. We reply within 1 business day; plant-down calls same day. PayPal prepay ($495 standard, $795 plant-down) is still available.`
+        : `Request submitted. Ticket: ${j.ticketId}. Payment is required before support begins ($495 standard, $795 plant-down). You can pay with PayPal now, or wait for a reply.`;
       status.className = 'status-line good';
     } catch (err) {
-      status.textContent = err?.message || 'Submit failed. Please try again.';
-      status.className = 'status-line bad';
+      showFallback();
       btn.disabled = false;
     }
   });

@@ -1,7 +1,7 @@
 // functions/api/paypal-config.js
 // Public endpoint that exposes ONLY the PayPal client id (safe to publish) and a few UI constants.
 
-import { PRICING } from "./_config.js";
+import { CONFIG, PRICING } from "./_config.js";
 
 export async function onRequestGet({ env }) {
   try {
@@ -20,6 +20,8 @@ export async function onRequestGet({ env }) {
         clientId: env.PAYPAL_CLIENT_ID,
         env: ppEnv,
         incidentFee: PRICING.incidentFee,
+        standardFee: CONFIG.standardFee,
+        emergencyFee: CONFIG.emergencyFee,
         currency: PRICING.currency,
       }),
       {

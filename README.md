@@ -32,6 +32,12 @@ python3 -m http.server 8787
 
 Then open `http://localhost:8787`.
 
+Support intake checks (success only after a real Pushover, KV, or email delivery):
+
+```bash
+node --experimental-default-type=module --test functions/api/support-delivery.test.js
+```
+
 ## Deploy
 Push to the default branch and Cloudflare Pages will build and deploy.
 

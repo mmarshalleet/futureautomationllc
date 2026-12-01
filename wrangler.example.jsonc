@@ -1,0 +1,28 @@
+// Example Pages config for project "futureautomation".
+// Do NOT rename this to wrangler.jsonc until the KV namespace id below is real.
+// A live wrangler file becomes the source of truth and can replace dashboard
+// bindings on the next deploy. PayPal and Pushover secrets stay in the dashboard
+// (Settings → Environment variables); do not put secret values in this file.
+//
+// Pages Functions document KV, and do not list send_email as a Pages binding.
+// The function uses SUPPORT_EMAIL when that binding exists, and otherwise the
+// Email Sending REST API (CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_EMAIL_API_TOKEN).
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "futureautomation",
+  "pages_build_output_dir": ".",
+  "compatibility_date": "2026-12-01",
+  "kv_namespaces": [
+    {
+      "binding": "SUPPORT_REQUESTS",
+      "id": "REPLACE_WITH_KV_NAMESPACE_ID"
+    }
+  ],
+  "send_email": [
+    {
+      "name": "SUPPORT_EMAIL",
+      "destination_address": "contact@futureautomationllc.com",
+      "allowed_sender_addresses": ["support-intake@futureautomationllc.com"]
+    }
+  ]
+}
