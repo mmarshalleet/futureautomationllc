@@ -4,10 +4,17 @@
 //   - Pushover (secrets PUSHOVER_APP_TOKEN + PUSHOVER_USER_KEY)
 //   - Workers KV binding SUPPORT_REQUESTS (Pages-supported durable copy)
 //   - Email to contact@futureautomationllc.com
-//       1. send_email binding SUPPORT_EMAIL, when the project can attach it
-//       2. otherwise Email Sending REST, when CLOUDFLARE_ACCOUNT_ID and
+//       1. Resend (https://api.resend.com/emails) when RESEND_API_KEY is set.
+//          From RESEND_FROM, or onboarding@resend.dev when that is unset.
+//          To SUPPORT_EMAIL_TO, or contact@futureautomationllc.com.
+//          reply_to is the address the customer submitted.
+//          onboarding@resend.dev needs no domain verification. Resend delivers
+//          mail from that sender only to the Resend account owner.
+//       2. send_email binding SUPPORT_EMAIL, when the project can attach it
+//       3. otherwise Email Sending REST, when CLOUDFLARE_ACCOUNT_ID and
 //          CLOUDFLARE_EMAIL_API_TOKEN are set
 // Missing config skips that channel. A skipped or failed channel is not success.
+// A Resend failure is logged. Pushover, KV, or another email path can still accept the request.
 // See wrangler.example.jsonc for the bindings Mitch has to create.
 
 export const SUPPORT_CONTACT = {
@@ -18,6 +25,9 @@ export const SUPPORT_CONTACT = {
 
 export const NOTIFY_EMAIL = SUPPORT_CONTACT.email;
 export const FROM_EMAIL = "support-intake@futureautomationllc.com";
+// Resend's shared onboarding sender. It works before futureautomationllc.com
+// is verified. Delivery from this address reaches only the Resend account owner.
+export const RESEND_DEFAULT_FROM = "onboarding@resend.dev";
 
 const LIMITS = {
   name: 200,
@@ -201,6 +211,108 @@ export async function storeRequest(env, record) {
   }
 }
 
+export function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function filled(value) {
+  const s = String(value ?? "").trim();
+  return s || "(not provided)";
+}
+
+function oneLine(value) {
+  return String(value ?? "").replace(/\s+/g, " ").trim();
+}
+
+function paymentChoice(record) {
+  return record.paymentPreference === "po-net30" ? "PO / net-30 quote requested" : "PayPal prepay";
+}
+
+export function buildResendMessage(record, env = {}) {
+  const name = oneLine(record.name) || "Unknown";
+  const company = oneLine(record.company);
+  const who = company ? `${name} / ${company}` : name;
+  const subject = `New support request: ${oneLine(record.requestType) || "Support"} from ${who}`;
+  const from = String(env.RESEND_FROM || "").trim() || RESEND_DEFAULT_FROM;
+  const to = String(env.SUPPORT_EMAIL_TO || "").trim() || NOTIFY_EMAIL;
+  const rows = [
+    ["Ticket", filled(record.ticketId)],
+    ["Submitted", filled(record.receivedAt)],
+    ["Name", filled(record.name)],
+    ["Company", filled(record.company)],
+    ["Phone", filled(record.phone)],
+    ["Email", filled(record.email)],
+    ["Support type", filled(record.requestType)],
+    ["PLC platform", filled(record.plcPlatform)],
+    ["HMI type", filled(record.hmiType)],
+    ["Plant down", record.plantDown ? "Yes" : "No"],
+    ["PO / net-30", paymentChoice(record)],
+    ["Message", filled(record.issue)],
+  ];
+
+  const text = rows.map(([label, value]) => `${label}: ${value}`).join("\n");
+  const html = [
+    "<!DOCTYPE html>",
+    '<html><body>',
+    "<p>New support request</p>",
+    '<table cellpadding="4" cellspacing="0">',
+    ...rows.map(
+      ([label, value]) =>
+        `<tr><th align="left" valign="top">${escapeHtml(label)}</th>` +
+        `<td style="white-space:pre-wrap">${escapeHtml(value)}</td></tr>`
+    ),
+    "</table>",
+    "</body></html>",
+  ].join("");
+
+  return { from, to, subject, text, html };
+}
+
+function resendFailureDetail(env, response, json) {
+  const name = typeof json?.name === "string" ? json.name : "";
+  const message = typeof json?.message === "string" ? json.message.slice(0, 180) : "";
+  let detail = [`http_${response.status}`, name, message].filter(Boolean).join(" ");
+  const key = String(env?.RESEND_API_KEY || "");
+  if (key && detail.includes(key)) detail = detail.split(key).join("[redacted]");
+  return detail;
+}
+
+async function sendViaResend(env, record, fetchImpl) {
+  const mail = buildResendMessage(record, env);
+  try {
+    const response = await fetchImpl("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${String(env.RESEND_API_KEY).trim()}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        from: mail.from,
+        to: mail.to,
+        reply_to: record.email,
+        subject: mail.subject,
+        text: mail.text,
+        html: mail.html,
+      }),
+    });
+    const json = await response.json().catch(() => ({}));
+    if (!response.ok || typeof json.id !== "string" || json.id.length === 0) {
+      const detail = resendFailureDetail(env, response, json);
+      console.error("support-intake resend", detail);
+      return channel(false, "failed", detail);
+    }
+    return channel(true, "sent");
+  } catch (err) {
+    console.error("support-intake resend", err?.message || "network");
+    return channel(false, "failed", "network");
+  }
+}
+
 async function sendViaBinding(binding, { subject, text, replyTo }) {
   const message = {
     to: NOTIFY_EMAIL,
@@ -256,7 +368,19 @@ async function sendViaRest(env, { subject, text, replyTo }, fetchImpl) {
   return channel(false, "failed", "not_accepted");
 }
 
-export async function sendSupportEmail(env, { subject, text, replyTo }, fetchImpl = fetch) {
+export async function sendSupportEmail(env, record, fetchImpl = fetch) {
+  const note = buildNotification(record);
+  const replyTo = record.email;
+  const subject = note.subject;
+  const text = note.text;
+  let resendFailure = null;
+
+  if (String(env?.RESEND_API_KEY || "").trim()) {
+    const sent = await sendViaResend(env, record, fetchImpl);
+    if (sent.ok) return sent;
+    resendFailure = sent;
+  }
+
   const binding = env?.SUPPORT_EMAIL;
   if (binding && typeof binding.send === "function") {
     try {
@@ -279,6 +403,7 @@ export async function sendSupportEmail(env, { subject, text, replyTo }, fetchImp
   if (binding && typeof binding.send === "function") {
     return channel(false, "failed", "binding_failed");
   }
+  if (resendFailure) return resendFailure;
   return channel(false, "skipped", "not_configured");
 }
 
@@ -291,11 +416,7 @@ export async function deliverRequest(env, record, fetchImpl = fetch) {
       fetchImpl
     ),
     storeRequest(env, record),
-    sendSupportEmail(
-      env,
-      { subject: note.subject, text: note.text, replyTo: record.email },
-      fetchImpl
-    ),
+    sendSupportEmail(env, record, fetchImpl),
   ]);
 
   const channels = { pushover, store, email };

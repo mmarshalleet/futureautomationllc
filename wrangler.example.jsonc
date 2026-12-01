@@ -7,6 +7,15 @@
 // Pages Functions document KV, and do not list send_email as a Pages binding.
 // The function uses SUPPORT_EMAIL when that binding exists, and otherwise the
 // Email Sending REST API (CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_EMAIL_API_TOKEN).
+//
+// Resend is the email path that is actually configured. Keep these in the
+// Pages dashboard (Settings → Environment variables), not in this file:
+//   RESEND_API_KEY    required to send (already set on project "futureautomation")
+//   RESEND_FROM       optional, default onboarding@resend.dev
+//                     (delivers only to the Resend account owner until a domain
+//                     is verified. Verifying futureautomationllc.com needs DNS
+//                     records, which this repo does not change.)
+//   SUPPORT_EMAIL_TO  optional, default contact@futureautomationllc.com
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "futureautomation",
