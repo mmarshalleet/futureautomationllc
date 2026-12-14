@@ -251,6 +251,14 @@
         </label>
       </fieldset>
 
+      <div
+        id="support-turnstile"
+        class="cf-turnstile"
+        data-sitekey="0x4AAAAAAGv4SwQbkIX8bmvR"
+        data-action="support"
+        data-theme="dark"
+      ></div>
+
       <div class="form-actions">
         <button id="submitBtn" class="btn primary" type="submit">
           Submit Support Request
@@ -305,6 +313,7 @@
 
 <script>
   const form = document.getElementById('supportForm');
+  let supportWidgetId;
   const cards = Array.from(document.querySelectorAll('.tier-card'));
   const radios = Array.from(document.querySelectorAll('input[name="tier"]'));
   const btn = document.getElementById('submitBtn');
@@ -392,6 +401,34 @@
     return picked ? picked.value : 'paypal';
   }
 
+  window.onSupportTurnstileLoad = function () {
+    const el = document.getElementById('support-turnstile');
+    if (!el || !window.turnstile || supportWidgetId !== undefined) return;
+    supportWidgetId = window.turnstile.render(el, {
+      sitekey: '0x4AAAAAAGv4SwQbkIX8bmvR',
+      action: 'support',
+      theme: 'dark'
+    });
+  };
+
+  function resetSupportTurnstile(){
+    if (supportWidgetId === undefined || !window.turnstile) return;
+    try {
+      window.turnstile.reset(supportWidgetId);
+    } catch (err) {
+      // The used token cannot be submitted again. A later attempt renders a new one.
+    }
+  }
+
+  function supportTurnstileToken(){
+    if (!window.turnstile || supportWidgetId === undefined) return '';
+    try {
+      return window.turnstile.getResponse(supportWidgetId) || '';
+    } catch (err) {
+      return '';
+    }
+  }
+
   radios.forEach(r => {
     r.addEventListener('change', () => setSelected(r.value));
   });
@@ -432,7 +469,8 @@
         pricingTier: pricingTier.value,
         plantDown: plantDown.value,
         paymentPreference: preference,
-        skipPayment: true
+        skipPayment: true,
+        'cf-turnstile-response': supportTurnstileToken()
       };
 
       const r = await fetch('/api/support-intake', {
@@ -442,6 +480,13 @@
       });
 
       const j = await r.json().catch(() => ({}));
+      if (r.status === 403) {
+        status.className = 'status-line bad';
+        status.textContent = j.error || 'We could not verify this submission. Refresh the page and try again, or call (870) 806-2555.';
+        btn.disabled = false;
+        return;
+      }
+
       if (j.fields) {
         Object.entries(j.fields).forEach(([id, message]) => showFieldError(id, message));
         btn.disabled = false;
@@ -470,8 +515,11 @@
     } catch (err) {
       showFallback();
       btn.disabled = false;
+    } finally {
+      resetSupportTurnstile();
     }
   });
 </script>
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js?onload=onSupportTurnstileLoad&render=explicit" async defer></script>
 </body>
 </html>

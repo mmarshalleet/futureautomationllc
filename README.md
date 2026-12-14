@@ -35,7 +35,7 @@ Then open `http://localhost:8787`.
 Support intake checks (success only after a real Pushover, KV, or email delivery):
 
 ```bash
-node --experimental-default-type=module --test functions/api/support-delivery.test.js
+node --experimental-default-type=module --test functions/api/support-delivery.test.js functions/api/turnstile.test.js
 ```
 
 Support email goes out through Resend when `RESEND_API_KEY` is set on the Pages project. `RESEND_FROM` defaults to `onboarding@resend.dev` (no domain verification; Resend delivers that sender only to the account owner). `SUPPORT_EMAIL_TO` defaults to `contact@futureautomationllc.com`. The customer's address is `reply_to`.

@@ -16,6 +16,11 @@
 //                     is verified. Verifying futureautomationllc.com needs DNS
 //                     records, which this repo does not change.)
 //   SUPPORT_EMAIL_TO  optional, default contact@futureautomationllc.com
+//
+// Turnstile is already set on project "futureautomation" for production and preview.
+// Do not put the secret in this file:
+//   TURNSTILE_SITEKEY   plain public sitekey (also embedded on request-support.html)
+//   TURNSTILE_SECRET    encrypted. If it is unset, intake logs a warning and still accepts the request.
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "futureautomation",
