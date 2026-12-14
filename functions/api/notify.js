@@ -1,3 +1,5 @@
+import { SUPPORT_TURNSTILE_ACTION, verifyTurnstile } from "./_turnstile.js";
+
 export async function onRequestPost({ request, env }) {
   try {
     const contentType = request.headers.get("content-type") || "";
@@ -9,6 +11,14 @@ export async function onRequestPost({ request, env }) {
       const fd = await request.formData();
       for (const [k, v] of fd.entries()) payload[k] = v;
     }
+
+    // No page posts here anymore, but the route still sends Pushover.
+    // Require the same support-widget token before that happens.
+    const turnstile = await verifyTurnstile(request, env, {
+      action: SUPPORT_TURNSTILE_ACTION,
+      body: payload,
+    });
+    if (turnstile) return turnstile;
 
     const type = (payload.type || payload.priority || "support").toString().toLowerCase();
     const isPlantDown =

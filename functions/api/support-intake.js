@@ -1,4 +1,5 @@
 import { CONFIG } from "./_config.js";
+import { SUPPORT_TURNSTILE_ACTION, verifyTurnstile } from "./_turnstile.js";
 import {
   deliverRequest,
   fallbackContact,
@@ -147,6 +148,12 @@ export async function onRequestOptions() {
 export async function onRequestPost({ request, env }) {
   try {
     const body = await readBody(request);
+    const turnstile = await verifyTurnstile(request, env, {
+      action: SUPPORT_TURNSTILE_ACTION,
+      body,
+    });
+    if (turnstile) return turnstile;
+
     const validated = validateIntake(body, {
       standardFee: CONFIG.standardFee,
       emergencyFee: CONFIG.emergencyFee,

@@ -601,6 +601,9 @@ section{margin: 18px 0}
   color: var(--muted);
   font-size: .95rem;
 }
+.support-form .cf-turnstile{
+  min-height: 65px;
+}
 .status-line{ min-height: 1.2em; font-weight: 700; }
 .status-line p{ margin: 0; }
 .status-line.good{ color: var(--ok); }
